@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>پنل ساده VLESS Generator (شبیه BPB)</title>
+    <style>
+        body { font-family: Tahoma; background: #f0f0f0; padding: 20px; max-width: 900px; margin: auto; }
+        h1 { text-align: center; }
+        label { display: block; margin: 15px 0 5px; font-weight: bold; }
+        input, textarea, select { width: 100%; padding: 10px; margin-bottom: 10px; font-size: 16px; }
+        button { padding: 12px 30px; background: #007bff; color: white; border: none; cursor: pointer; font-size: 18px; }
+        #output { white-space: pre-wrap; background: #fff; padding: 20px; border: 1px solid #ccc; margin-top: 30px; direction: ltr; text-align: left; }
+    </style>
+</head>
+<body>
+    <h1>پنل ساخت کانفیگ VLESS پیشرفته (با ProxyIP و CleanIPs)</h1>
+    
+    <label>دامنه Worker شما (host اصلی):</label>
+    <input type="text" id="domain" placeholder="wandering-glitter-6a8a.yasinbeigy146.workers.dev" value="your-worker.pages.dev">
+
+    <label>Proxy IPs (چندتایی، کامما یا خط جدید جدا کن):</label>
+    <textarea id="proxyips" rows="4" placeholder="85.159.226.183&#10;64.188.68.11&#10;دیگه IPها..."></textarea>
+
+    <label>Clean Addresses (دامنه/IP/IPv6، کامما یا خط جدید - برای address outbounds):</label>
+    <textarea id="cleanaddrs" rows="6" placeholder="www.speedtest.net&#10;104.21.43.107&#10;172.67.178.37&#10;[2606:4700:3030::6815:2b6b]&#10;دیگه cleanها..."></textarea>
+
+    <label>پورت‌ها (کامما جدا، 443 برای TLS، بقیه none):</label>
+    <input type="text" id="ports" value="8080,443">
+
+    <label>Fingerprint (برای TLS):</label>
+    <select id="fp">
+        <option value="chrome">chrome</option>
+        <option value="firefox">firefox</option>
+        <option value="safari">safari</option>
+        <option value="random">random</option>
+    </select>
+
+    <label>Remote DNS (DOH):</label>
+    <input type="text" id="remotedns" value="https://8.8.8.8/dns-query">
+
+    <label>Local/Anti-Sanction DNS (کامما جدا):</label>
+    <input type="text" id="localdns" value="178.22.122.100,185.51.200.2">
+
+    <label>روزهای اعتبار (Expire، 0 = نامحدود):</label>
+    <input type="number" id="expiredays" value="30" min="0">
+
+    <label>حجم ترافیک (GB، 0 = نامحدود - نمایشی):</label>
+    <input type="number" id="trafficgb" value="0" min="0">
+
+    <label>نام کانفیگ (Remarks):</label>
+    <input type="text" id="remarks" value="My_UNLIMITED🟣🟣">
+
+    <button onclick="generateConfig()">ساخت کانفیگ کامل</button>
+
+    <h2>کانفیگ JSON تولید شده (کپی کن و تو کلاینت ایمپورت کن):</h2>
+    <div id="output"></div>
+
+    <script>
+        function randomJunk() {
+            return Math.random().toString(36).substring(2, 10).toUpperCase();
+        }
+
+        function generateConfig() {
+            const domain = document.getElementById('domain').value.trim();
+            const proxyIps = document.getElementById('proxyips').value.split(/\s*[\n,]\s*/).filter(ip => ip);
+            const cleanAddrs = document.getElementById('cleanaddrs').value.split(/\s*[\n,]\s*/).filter(addr => addr);
+            const ports = document.getElementById('ports').value.split(',').map(p => parseInt(p.trim()));
+            const fp = document.getElementById('fp').value;
+            const remoteDns = document.getElementById('remotedns').value.trim();
+            const localDnsStr = document.getElementById('localdns').value.trim();
+            const expireDays = parseInt(document.getElementById('expiredays').value) || 0;
+            const trafficGB = parseInt(document.getElementById('trafficgb').value) || 0;
+            const remarks = document.getElementById('remarks').value.trim();
+
+            if (!domain || proxyIps.length === 0 || cleanAddrs.length === 0) {
+                alert('دامنه، Proxy IPs و Clean Addresses رو پر کن!');
+                return;
+            }
+
+            const param = "?ed=" + expireDays + (trafficGB > 0 ? "&tl=" + trafficGB : "");
+
+            let outbounds = [];
+            let index = 1;
+
+            // اضافه کردن outbound برای دامنه اصلی (non-TLS و TLS جدا)
+            cleanAddrs.unshift(domain); // دامنه اصلی رو اول بذار
+
+            ports.forEach(port => {
+                cleanAddrs.forEach(addr => {
+                    const isTls = port === 443;
+                    const security = isTls ? "tls" : "none";
+                    const junk = randomJunk();
+                    const jsonObj = {
+                        junk: junk,
+                        protocol: "vl",
+                        mode: "proxyip",
+                        panelIPs: proxyIps
+                    };
+                    const base64Path = btoa(JSON.stringify(jsonObj));
+                    const path = "/" + base64Path + param;
+
+                    const outbound = {
+                        protocol: "vless",
+                        settings: {
+                            vnext: [{
+                                address: addr,
+                                port: port,
+                                users: [{ id: "4e6aa540-d988-4d60-9278-30131b64576a", encryption: "none" }]
+                            }]
+                        },
+                        streamSettings: {
+                            network: "ws",
+                            wsSettings: { host: domain, path: path },
+                            security: security,
+                            sockopt: { domainStrategy: "UseIP" }
+                        },
+                        tag: "proxy-" + index
+                    };
+
+                    if (isTls) {
+                        outbound.streamSettings.tlsSettings = {
+                            serverName: domain.replace(/([a-z])/g, (m) => Math.random() > 0.5 ? m.toUpperCase() : m.toLowerCase()), // obfuscate مثل نمونه
+                            fingerprint: fp,
+                            alpn: ["http/1.1"],
+                            allowInsecure: false
+                        };
+                    }
+
+                    outbounds.push(outbound);
+                    index++;
+                });
+            });
+
+            const config = {
+                remarks: remarks,
+                log: { loglevel: "warning" },
+                dns: {
+                    servers: [
+                        { address: remoteDns, tag: "remote-dns" },
+                        {
+                            address: "8.8.8.8",
+                            domains: ["full:" + domain, "full:www.speedtest.net"],
+                            skipFallback: true
+                        }
+                    ],
+                    queryStrategy: "UseIP",
+                    tag: "dns"
+                },
+                inbounds: [
+                    { listen: "127.0.0.1", port: 10808, protocol: "socks", settings: { auth: "noauth", udp: true }, sniffing: { enabled: true, destOverride: ["http","tls"], routeOnly: true }, tag: "mixed-in" },
+                    { listen: "127.0.0.1", port: 10853, protocol: "dokodemo-door", settings: { address: "1.1.1.1", network: "tcp,udp", port: 53 }, tag: "dns-in" }
+                ],
+                outbounds: outbounds
+            };
+
+            document.getElementById('output').textContent = JSON.stringify(config, null, 2);
+        }
+    </script>
+</body>
+</html>
